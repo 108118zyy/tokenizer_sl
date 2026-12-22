@@ -40,7 +40,10 @@ def main():
     with (output_dir / "meta.pkl").open("rb") as handle:
         metadata = pickle.load(handle)
     vocab_size = metadata["vocab_size"]
-    source_manifest = json.loads((source_dir / "manifest.json").read_text())
+    source_manifest_path = source_dir / "full_dataset_manifest.json"
+    if not source_manifest_path.is_file():
+        source_manifest_path = source_dir / "manifest.json"
+    source_manifest = json.loads(source_manifest_path.read_text())
     assert source_manifest["vocab_size"] == vocab_size
     block_size = config["block_size"]
     micro_batch = config["micro_batch"]
