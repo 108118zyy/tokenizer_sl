@@ -1,0 +1,27 @@
+{
+  "candidate_verified": true,
+  "train_size_and_content_verified": true,
+  "val_size_and_content_verified": true,
+  "train_last_document_complete": true,
+  "val_last_document_complete": true,
+  "train": {
+    "bytes": 40284197548,
+    "tokens": 10071049387,
+    "documents": 10710916,
+    "sha256": "a44575dee163c09c37b4bf4361b9d8e9599c83ae98e685a01c1c7f566bf79a40",
+    "maximum_token_id": 299999,
+    "eos_token_count": 10710916,
+    "last_token": 1,
+    "last_document_complete": true
+  },
+  "val": {
+    "bytes": 40000608,
+    "tokens": 10000152,
+    "documents": 10750,
+    "sha256": "b927b28fb71bc882392cc232af473d1051b94c31b228c28dfe7d0181d1d34f7c",
+    "maximum_token_id": 299997,
+    "eos_token_count": 10750,
+    "last_token": 1,
+    "last_document_complete": true
+  }
+}
