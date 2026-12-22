@@ -2,10 +2,24 @@
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-CONFIG=${CONFIG:-$ROOT/config/train_fineweb_50m.py}
+TRAIN_MODE=${TRAIN_MODE:-full}
+case "$TRAIN_MODE" in
+    full)
+        CONFIG=${CONFIG:-$ROOT/config/train_fineweb_50m_300k_lr2e-2.py}
+        DEFAULT_OUT_DIR="$ROOT/out-fineweb-50m-o200k-split-300k"
+        ;;
+    first50)
+        CONFIG=${CONFIG:-$ROOT/config/train_fineweb_50m_first50.py}
+        DEFAULT_OUT_DIR="$ROOT/out-fineweb-50m-first50"
+        ;;
+    *)
+        echo "Error: TRAIN_MODE must be full or first50" >&2
+        exit 1
+        ;;
+esac
 DATASET=${DATASET:-fineweb_edu}
-OUT_DIR=${OUT_DIR:-$ROOT/out-fineweb-50m-o200k-split-300k}
-DATA_DIR="$ROOT/data/$DATASET"
+OUT_DIR=${OUT_DIR:-$DEFAULT_OUT_DIR}
+DATA_DIR=${DATA_DIR:-"$ROOT/data/$DATASET"}
 PID_FILE="$OUT_DIR/train.pid"
 LOG_FILE="$OUT_DIR/train.log"
 GPUS=${GPUS:-3,4,5,6}
@@ -25,13 +39,16 @@ Commands:
 
 Environment:
   GPUS        Comma-separated GPU IDs; default: 3,4,5,6
-  DATASET     Dataset directory under data/; default: fineweb_edu
-  OUT_DIR     Output directory; default: out-fineweb-50m-o200k-split-300k
+  TRAIN_MODE  full for the complete dataset, or first50 for the bundled sample
+  CONFIG     Training configuration; selected automatically for TRAIN_MODE
+  DATASET     Dataset name; default: fineweb_edu
+  DATA_DIR    Optional external prepared-data directory
+  OUT_DIR     Output directory; selected automatically for TRAIN_MODE
+  REQUIRE_FREE_GPUS  Set to 1 to refuse GPUs with any allocated memory
 
 Examples:
-  bash train_fineweb_50m.sh start
-  bash train_fineweb_50m.sh resume
-  GPUS=3,4,5,6 bash train_fineweb_50m.sh start
+  TRAIN_MODE=first50 bash train_fineweb_50m.sh start
+  TRAIN_MODE=first50 GPUS=0 REQUIRE_FREE_GPUS=1 bash train_fineweb_50m.sh start
   bash train_fineweb_50m.sh start --compile=False
 EOF
 }
@@ -66,13 +83,32 @@ validate_training_pid() {
 
 preflight() {
     [[ -f "$CONFIG" ]] || fail "Missing config: $CONFIG"
-    [[ -s "$DATA_DIR/train.bin" ]] || fail "Missing training data: $DATA_DIR/train.bin"
+    [[ -d "$DATA_DIR" ]] || fail "Missing data directory: $DATA_DIR"
+    DATA_DIR=$(cd -- "$DATA_DIR" && pwd)
+    local -a config_values
+    mapfile -t config_values < <("$PYTHON" -c '
+import runpy, sys
+cfg = runpy.run_path(sys.argv[1])
+print(cfg["gradient_accumulation_steps"])
+print(cfg.get("replay_batches", False))
+' "$CONFIG")
+    CONFIG_ACCUMULATION=${config_values[0]}
+    CONFIG_REPLAY=${config_values[1]}
+    [[ "$CONFIG_ACCUMULATION" =~ ^[1-9][0-9]*$ ]] || fail "Invalid gradient_accumulation_steps: $CONFIG_ACCUMULATION"
+    [[ "$CONFIG_REPLAY" == True || "$CONFIG_REPLAY" == False ]] || fail "Invalid replay_batches setting: $CONFIG_REPLAY"
     [[ -s "$DATA_DIR/val.bin" ]] || fail "Missing validation data: $DATA_DIR/val.bin"
     [[ -s "$DATA_DIR/meta.pkl" ]] || fail "Missing metadata: $DATA_DIR/meta.pkl"
-    [[ -s "$DATA_DIR/verified.json" ]] || fail "Data verification is incomplete: $DATA_DIR/verified.json"
+    if [[ "$CONFIG_REPLAY" == True ]]; then
+        [[ -s "$DATA_DIR/manifest.json" ]] || fail "Missing sample manifest: $DATA_DIR/manifest.json"
+        local rank
+        for rank in 0 1 2 3; do
+            [[ -s "$DATA_DIR/first_50_steps/rank$rank.npz" ]] || fail "Missing sample batch file: $DATA_DIR/first_50_steps/rank$rank.npz"
+        done
+    else
+        [[ -s "$DATA_DIR/train.bin" ]] || fail "Missing full train.bin. Set DATA_DIR to a complete prepared dataset, or use TRAIN_MODE=first50"
+        [[ -s "$DATA_DIR/verified.json" ]] || fail "Data verification is incomplete: $DATA_DIR/verified.json"
+    fi
     command -v setsid >/dev/null || fail "setsid is required"
-    CONFIG_ACCUMULATION=$("$PYTHON" -c 'import runpy, sys; print(runpy.run_path(sys.argv[1])["gradient_accumulation_steps"])' "$CONFIG")
-    [[ "$CONFIG_ACCUMULATION" =~ ^[1-9][0-9]*$ ]] || fail "Invalid gradient_accumulation_steps: $CONFIG_ACCUMULATION"
 }
 
 launch() {
@@ -97,6 +133,9 @@ launch() {
     local num_gpus=${#gpu_list[@]}
     (( num_gpus > 0 )) || fail "GPUS is empty"
     (( CONFIG_ACCUMULATION % num_gpus == 0 )) || fail "The GPU count must divide the configured gradient accumulation ($CONFIG_ACCUMULATION)"
+    if [[ "$CONFIG_REPLAY" == True && "$num_gpus" != 1 && "$num_gpus" != 4 ]]; then
+        fail "Recorded batches require one GPU or four DDP ranks"
+    fi
     command -v nvidia-smi >/dev/null || fail "nvidia-smi is required"
     local gpu
     for gpu in "${gpu_list[@]}"; do
@@ -104,7 +143,15 @@ launch() {
         nvidia-smi --id="$gpu" --query-gpu=index --format=csv,noheader >/dev/null || fail "GPU $gpu is unavailable"
     done
 
+    if [[ "${REQUIRE_FREE_GPUS:-0}" == 1 ]]; then
+        for gpu in "${gpu_list[@]}"; do
+            used_memory=$(nvidia-smi --id="$gpu" --query-gpu=memory.used --format=csv,noheader,nounits)
+            (( used_memory == 0 )) || fail "GPU $gpu has ${used_memory} MiB allocated; choose a free GPU"
+        done
+    fi
+
     export CUDA_VISIBLE_DEVICES="$GPUS"
+    export NANOGPT_DATA_DIR="$DATA_DIR"
     export PYTHONUNBUFFERED=1
     export WANDB_MODE=offline
     export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
