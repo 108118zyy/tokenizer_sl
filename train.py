@@ -30,6 +30,51 @@ from torch.distributed import init_process_group, destroy_process_group
 
 from model import GPTConfig, GPT
 
+
+class ReplayBatchLoader:
+    def __init__(self, data_dir, micro_batch, block_size, gradient_accumulation_steps,
+                 ddp_world_size, ddp_rank, max_iters):
+        self.gradient_accumulation_steps = gradient_accumulation_steps
+        self.cursor = 0
+        if ddp_world_size not in (1, 4):
+            raise ValueError('The recorded batches support four DDP ranks, or one process replaying all ranks')
+        paths = [os.path.join(data_dir, 'first_50_steps', f'rank{rank}.npz') for rank in range(4)]
+        selected_paths = paths if ddp_world_size == 1 else [paths[ddp_rank]]
+        batches = []
+        stored_accumulation = []
+        for path in selected_paths:
+            with np.load(path, allow_pickle=False) as archive:
+                sequences = archive['sequences']
+                stored_accumulation.append(sequences.shape[1])
+                batches.append(sequences)
+        if len(set(stored_accumulation)) != 1:
+            raise ValueError('The recorded ranks have different gradient accumulation lengths')
+        if ddp_world_size == 1:
+            batches = np.concatenate(batches, axis=1)
+        else:
+            batches = batches[0]
+        self.batches = batches.reshape(-1, micro_batch, block_size + 1)
+        self.num_steps = batches.shape[0]
+        expected_accumulation = stored_accumulation[0] * len(paths)
+        if gradient_accumulation_steps * ddp_world_size != expected_accumulation:
+            raise ValueError('The configured micro-batch count does not match the recorded batches')
+        if max_iters >= self.num_steps:
+            raise ValueError(f'Only {self.num_steps} training updates are available; max_iters must be {self.num_steps - 1}')
+        expected_shape = (self.num_steps * gradient_accumulation_steps, micro_batch, block_size + 1)
+        if self.batches.shape != expected_shape:
+            raise ValueError(f'Unexpected recorded batch shape: {self.batches.shape} != {expected_shape}')
+        print(f'Using recorded training batches from {data_dir}/first_50_steps; evaluation uses val only')
+
+    def seek(self, iteration):
+        self.cursor = iteration * self.gradient_accumulation_steps
+
+    def next(self):
+        if self.cursor > len(self.batches):
+            raise RuntimeError('The recorded training batches are exhausted')
+        batch = self.batches[min(self.cursor, len(self.batches) - 1)]
+        self.cursor += 1
+        return batch
+
 # -----------------------------------------------------------------------------
 # default config values designed to train a gpt2 (124M) on OpenWebText
 # I/O
@@ -48,6 +93,7 @@ wandb_run_name = 'gpt2' # 'run' + str(time.time())
 wandb_mode = 'offline'
 # data
 dataset = 'openwebtext'
+replay_batches = False # replay stored rank-specific batches instead of sampling train.bin
 gradient_accumulation_steps = 5 * 8 # used to simulate larger batch sizes
 micro_batch = 12 # if gradient_accumulation_steps > 1, this is the micro-batch size
 block_size = 1024
@@ -114,18 +160,28 @@ device_type = 'cuda' if 'cuda' in device else 'cpu' # for later use in torch.aut
 ptdtype = {'float32': torch.float32, 'bfloat16': torch.bfloat16, 'float16': torch.float16}[dtype]
 ctx = nullcontext() if device_type == 'cpu' else torch.amp.autocast(device_type=device_type, dtype=ptdtype)
 
-# poor man's data loader
-data_dir = os.path.join('data', dataset)
+# poor man's data loader, with an optional exact replay of the bundled batches
+data_dir = os.environ.get('NANOGPT_DATA_DIR', os.path.join('data', dataset))
+replay_loader = None
+if replay_batches:
+    replay_loader = ReplayBatchLoader(data_dir, micro_batch, block_size,
+                                      gradient_accumulation_steps, ddp_world_size,
+                                      ddp_rank if ddp else 0, max_iters)
 def get_batch(split):
     # We recreate np.memmap every batch to avoid a memory leak, as per
     # https://stackoverflow.com/questions/45132940/numpy-memmap-memory-usage-want-to-iterate-once/61472122#61472122
-    if split == 'train':
-        data = np.memmap(os.path.join(data_dir, 'train.bin'), dtype=np.uint32, mode='r')
+    if split == 'train' and replay_loader is not None:
+        batch = replay_loader.next()
+        x = torch.from_numpy(batch[:, :-1].astype(np.int64))
+        y = torch.from_numpy(batch[:, 1:].astype(np.int64))
     else:
-        data = np.memmap(os.path.join(data_dir, 'val.bin'), dtype=np.uint32, mode='r')
-    ix = torch.randint(len(data) - block_size, (micro_batch,))
-    x = torch.stack([torch.from_numpy((data[i:i+block_size]).astype(np.int64)) for i in ix])
-    y = torch.stack([torch.from_numpy((data[i+1:i+1+block_size]).astype(np.int64)) for i in ix])
+        if split == 'train':
+            data = np.memmap(os.path.join(data_dir, 'train.bin'), dtype=np.uint32, mode='r')
+        else:
+            data = np.memmap(os.path.join(data_dir, 'val.bin'), dtype=np.uint32, mode='r')
+        ix = torch.randint(len(data) - block_size, (micro_batch,))
+        x = torch.stack([torch.from_numpy((data[i:i+block_size]).astype(np.int64)) for i in ix])
+        y = torch.stack([torch.from_numpy((data[i+1:i+1+block_size]).astype(np.int64)) for i in ix])
     if device_type == 'cuda':
         # pin arrays x,y, which allows us to move them to GPU asynchronously (non_blocking=True)
         x, y = x.pin_memory().to(device, non_blocking=True), y.pin_memory().to(device, non_blocking=True)
@@ -219,7 +275,8 @@ if ddp:
 def estimate_loss():
     out = {}
     model.eval()
-    for split in ['train', 'val']:
+    splits = ['val'] if replay_loader is not None else ['train', 'val']
+    for split in splits:
         losses = torch.zeros(eval_iters)
         for k in range(eval_iters):
             X, Y = get_batch(split)
@@ -250,6 +307,8 @@ if wandb_log and master_process:
     wandb.init(project=wandb_project, name=wandb_run_name, config=config, mode=wandb_mode, dir=out_dir)
 
 # training loop
+if replay_loader is not None:
+    replay_loader.seek(iter_num)
 X, Y = get_batch('train') # fetch the very first batch
 t0 = time.time()
 local_iter_num = 0 # number of iterations in the lifetime of this process
@@ -265,15 +324,20 @@ while True:
     # evaluate the loss on train/val sets and write checkpoints
     if iter_num % eval_interval == 0 and master_process:
         losses = estimate_loss()
-        print(f"step {iter_num}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
+        eval_text = f"step {iter_num}: "
+        if 'train' in losses:
+            eval_text += f"train loss {losses['train']:.4f}, "
+        print(eval_text + f"val loss {losses['val']:.4f}")
         if wandb_log:
-            wandb.log({
+            eval_log = {
                 "iter": iter_num,
-                "train/loss": losses['train'],
                 "val/loss": losses['val'],
                 "lr": lr,
                 "mfu": running_mfu*100, # convert to percentage
-            })
+            }
+            if 'train' in losses:
+                eval_log["train/loss"] = losses['train']
+            wandb.log(eval_log)
         if losses['val'] < best_val_loss or always_save_checkpoint:
             best_val_loss = losses['val']
             if iter_num > 0 or keep_all_checkpoints:
