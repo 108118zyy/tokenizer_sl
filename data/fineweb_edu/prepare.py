@@ -375,7 +375,7 @@ def parse_args():
     parser.add_argument(
         "--tokenizer",
         type=Path,
-        default=workspace / "tokenizers/o200k-split-300k/tokenizer.json",
+        default=Path(__file__).resolve().parents[2] / "tokenizers/o200k-split-300k/tokenizer.json",
     )
     parser.add_argument("--vocab-size", type=int, default=300_000)
     parser.add_argument("--train-tokens", type=int, default=10_071_048_192)
