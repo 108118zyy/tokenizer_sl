@@ -1,0 +1,93 @@
+{
+  "format": "Per-rank compressed NumPy archives; sequences include inputs and next-token labels",
+  "selection": "Actual training batches from iterations 0 through 49, reconstructed from the fixed seeds",
+  "recorded_during_training": false,
+  "steps": 50,
+  "iterations": [
+    0,
+    49
+  ],
+  "ranks": 4,
+  "physical_gpus": [
+    3,
+    4,
+    5,
+    6
+  ],
+  "seeds": [
+    1337,
+    1338,
+    1339,
+    1340
+  ],
+  "micro_batch_per_rank": 4,
+  "gradient_accumulation_per_rank": 8,
+  "batch_size_global": 128,
+  "block_size": 4096,
+  "per_rank_array_shapes": {
+    "indices": [
+      50,
+      8,
+      4
+    ],
+    "sequences": [
+      50,
+      8,
+      4,
+      4097
+    ]
+  },
+  "sample_count": 6400,
+  "input_tokens": 26214400,
+  "decode": "x = sequences[..., :-1]; y = sequences[..., 1:]",
+  "source": {
+    "train_tokens": 10071049387,
+    "train_sha256": "a44575dee163c09c37b4bf4361b9d8e9599c83ae98e685a01c1c7f566bf79a40",
+    "val_tokens": 10000152,
+    "val_sha256": "b927b28fb71bc882392cc232af473d1051b94c31b228c28dfe7d0181d1d34f7c",
+    "tokenizer_path": "/home/zhangyinyan/pretraining/tokenizers/o200k-split-300k/tokenizer.json",
+    "tokenizer_sha256": "0211e70c45f6fe16aeff2b0eb4b5bf4b618340f2b6461cfc6d7f39c59b86fafa",
+    "vocab_size": 300000,
+    "full_dataset_manifest": "full_dataset_manifest.json",
+    "full_dataset_verified": "full_dataset_verified.json"
+  },
+  "sampling": {
+    "order": "One discarded training prefetch, optional rank-0 evaluation, then per-iteration micro-steps",
+    "rank_0_eval_iterations": [
+      0
+    ],
+    "eval_iters_per_split": 200,
+    "with_replacement": true,
+    "torch_version": "2.9.1+cu128"
+  },
+  "files": {
+    "first_50_steps/rank0.npz": {
+      "bytes": 11144410,
+      "sha256": "8b083e6c4b45b1e8e245e6e1874292024453013cb92c169d71a9b6463496e9b8",
+      "seed": 1337,
+      "indices_sha256": "dd24b843feb17794d6870b20801b0919102bc367404efad1212d97e623596659",
+      "max_token_id": 299993
+    },
+    "first_50_steps/rank1.npz": {
+      "bytes": 11177624,
+      "sha256": "d78949ef0bd09530962961cf68473065eb3be0857edd9f7b23c1d3153088a9a3",
+      "seed": 1338,
+      "indices_sha256": "5c6bba91bcf696d6b749482e8d9823654801fb9843879c1a17a582933f9c08a0",
+      "max_token_id": 299996
+    },
+    "first_50_steps/rank2.npz": {
+      "bytes": 11175788,
+      "sha256": "41c26728e54d4c883d8eed941e11c006e1b2688e03e1c6f98ae96fd4af732c1f",
+      "seed": 1339,
+      "indices_sha256": "e8f98ea44847aac9540b4450b99706b0db57cfb2823fa03bd7845e461a0d481f",
+      "max_token_id": 299983
+    },
+    "first_50_steps/rank3.npz": {
+      "bytes": 11175553,
+      "sha256": "a2fdba229b7a8b6717456ee4389b372e9b3d6efb4ae080ff90fe171c01862c65",
+      "seed": 1340,
+      "indices_sha256": "e84b2d46b113df5a1e30659beb824b1ef46747d50474cff99ead550ed88d1a00",
+      "max_token_id": 299989
+    }
+  }
+}
