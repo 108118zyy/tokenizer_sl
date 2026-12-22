@@ -1,0 +1,19 @@
+{
+  "config_sha256": "5b1b8e309977e893621de56aa9d1a55b566706e0c746a232c4e1e2eb5a600f51",
+  "counts_config_sha256": "5b1b8e309977e893621de56aa9d1a55b566706e0c746a232c4e1e2eb5a600f51",
+  "counts_sha256": "3df1f991a195da5940db90c0b1c787b37d37c1282b572b3e30e8db6afc29d501",
+  "engine": "hf-count-pipeline/0.1.0;hf=301277072263fb3830eb66eec7e47adadf76f1dc;pair-counts=i64",
+  "parallel_updates": true,
+  "signature": "6bd5a165be13348fef7236d635226ab9591fd535cc0b39ab4a7df703f4982bb9",
+  "stats": {
+    "documents": 4041072722,
+    "occurrences": 5827784673384,
+    "records": 4042255009,
+    "skipped_empty": 1182287,
+    "skipped_removed": 0,
+    "text_bytes": 28534386115633,
+    "unique": 1184280704
+  },
+  "tokenizer_sha256": "0211e70c45f6fe16aeff2b0eb4b5bf4b618340f2b6461cfc6d7f39c59b86fafa",
+  "vocab_size": 300000
+}
